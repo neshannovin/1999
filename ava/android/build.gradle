@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' version '8.9.2' }
+android {
+    namespace 'dev.ava.voice'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'dev.ava.voice'
+        minSdk 26
+        targetSdk 35
+        versionCode 4
+        versionName '1.3'
+    }
+    sourceSets.main.assets.srcDirs = ['../web']
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        production {
+            if (System.getenv('SIGNING_KEY')) {
+                storeFile file('release.jks')
+                storePassword System.getenv('STORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig System.getenv('SIGNING_KEY') ? signingConfigs.production : signingConfigs.debug
+        }
+    }
+}

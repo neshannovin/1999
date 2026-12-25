@@ -1,0 +1,10 @@
+{
+  "status": "passed",
+  "catalog_tracks": 37,
+  "audio_files_matched": 37,
+  "missing_audio_files": [],
+  "max_duration_delta_seconds": 0.04,
+  "tolerance_seconds": 0.25,
+  "checked_with": "ffprobe",
+  "note_fa": "تمام ۳۷ فایل صوتی آرشیو با کاتالوگ تطبیق داده شدند. این گزارش فقط تطبیق فایل و مدت‌زمان را تأیید می‌کند، نه همگام‌سازی واژه‌ها."
+}

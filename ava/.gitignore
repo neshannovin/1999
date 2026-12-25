@@ -1,0 +1,12 @@
+web/worker/
+web/*.wasm
+windows/bin/
+windows/obj/
+windows/publish/
+windows/Output/
+android/build/
+android/.gradle/
+android/local.properties
+*.jks
+*.keystore
+*.zip

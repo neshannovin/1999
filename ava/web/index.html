@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; object-src 'none'; base-uri 'none'">
+<title>آوا</title>
+<link rel="stylesheet" href="style.css">
+<main>
+<header><strong><img src="ava.svg" alt="" width="44" height="44"> آوا</strong><span>پردازش روی دستگاه</span></header><p id="task" hidden></p>
+<label class="languages">زبان گفتار <select id="language"><option value="fa">فارسی</option><option value="en">انگلیسی</option></select></label>
+<nav><button id="both" class="active">متن و ترجمه</button><button id="dict">فقط متن</button></nav>
+<details id="lastTyping" hidden>
+<summary>نتیجهٔ آخرین تایپ صوتی</summary>
+<p id="lastSource"></p><p id="lastTarget"></p>
+<article id="lastReview"></article>
+</details>
+<section><div><span id="sourceLabel">متن فارسی</span><button id="copy">کپی</button><button id="save">ذخیره</button></div>
+<textarea id="fa" placeholder="برای شروع، دکمهٔ ضبط را بزنید…" spellcheck="false"></textarea></section>
+<button id="manual" disabled>ترجمه به انگلیسی</button>
+<section id="english" hidden><div><span id="targetLabel">ترجمهٔ انگلیسی</span><button id="copyEn">کپی</button></div>
+<textarea id="en" dir="ltr" readonly placeholder="English"></textarea></section>
+<p id="status" role="status"></p>
+<button id="record" disabled>شروع ضبط</button>
+<button id="usePair" hidden>بازگشت با هر دو متن به شاویکس</button><section id="review" hidden aria-label="بررسی دستور زبان انگلیسی"></section>
+<section id="intentPanel" hidden>
+<h3>منظورم این بود…</h3>
+<p>اگر ترجمه با منظورتان فرق دارد، آن را به فارسی بگویید یا بنویسید. جملهٔ اصلی حفظ می‌شود.</p>
+<textarea id="intent" aria-label="منظور فارسی" placeholder="مثلاً می‌خواستم قرارمان را عقب بیندازم."></textarea>
+<div class="actions"><button id="intentRecord">ضبط فارسی</button><button id="suggest">پیشنهاد انگلیسی</button></div>
+<p id="intentStatus" role="status"></p>
+<div><span>پیشنهاد انگلیسی</span><button id="copySuggestion">کپی</button></div>
+<textarea dir="ltr" id="suggestion" aria-label="پیشنهاد انگلیسی" readonly></textarea>
+</section>
+<details id="settings"><summary>مدل‌ها و تنظیمات</summary>
+<p id="info"></p><button id="get">دانلود یا ادامه</button> <button id="check">بررسی سلامت</button>
+<label id="keys" hidden>میانبر سراسری <select id="shortcut" dir="ltr"><option>Ctrl + Shift + Space</option><option>Ctrl + Alt + Space</option><option>Ctrl + Shift + F9</option><option>Alt + F9</option></select></label>
+</details>
+</main>
+<script src="models.js"></script><script src="engine.js"></script><script src="grammar.js"></script><script src="lesson.js"></script><script src="app.js"></script></html>

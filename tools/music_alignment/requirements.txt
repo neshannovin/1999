@@ -1,0 +1,2 @@
+# Use Python 3.10 or 3.11. Install a CPU or CUDA PyTorch build first if needed.
+whisperx>=3.3.0

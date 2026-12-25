@@ -1,0 +1,241 @@
+name: Build Shavix Windows
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    # Pin to VS 2022/v143: windows-latest currently resolves to VS 18 on some runners.
+    # Several Flutter desktop plugins still have native build assumptions tied to VS 2022.
+    runs-on: windows-2022
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Ava integration
+        working-directory: ava
+        run: node ci/lesson-test.cjs
+
+      - name: Verify and prepare Ava engines
+        working-directory: ava
+        run: |
+          node ci/grammar-test.cjs
+          python ci/prepare.py
+
+      - name: Validate declared Flutter assets
+        shell: pwsh
+        run: |
+          $raw = Get-Content pubspec.yaml -Raw
+          $assetMatches = [regex]::Matches($raw, '(?m)^\s*-\s*(?:asset:\s*)?(assets/[^\s#]+)\s*$')
+          $missing = @()
+          foreach ($match in $assetMatches) {
+            $assetPath = $match.Groups[1].Value.Trim()
+            if (-not (Test-Path -LiteralPath $assetPath)) {
+              $missing += $assetPath
+            }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host 'Missing Flutter assets declared in pubspec.yaml:'
+            $missing | ForEach-Object { Write-Host " - $_" }
+            throw 'Fix the missing asset paths before building Windows.'
+          }
+          Write-Host "Validated $($assetMatches.Count) Flutter asset paths."
+
+      - name: Set up Python (watermark detection)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Detect clip watermark text (automatic mask for the player)
+        continue-on-error: true
+        shell: bash
+        run: |
+          python -m pip install --quiet opencv-python-headless numpy
+          python tools/watermark/detect_watermark.py --sample 40 --keep-existing
+          echo "---- assets/clips/watermark_mask.json ----"
+          cat assets/clips/watermark_mask.json
+
+      - name: Upload watermark debug images
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: watermark-debug-${{ runner.os }}
+          path: |
+            build/watermark_debug/*
+            assets/clips/watermark_mask.json
+          if-no-files-found: ignore
+
+      - name: Download Vazirmatn font (falls back to bundled font)
+        shell: bash
+        run: |
+          for w in 400:Regular 500:Medium 700:Bold 900:Black; do
+            n="${w%%:*}"; f="${w##*:}"
+            rm -f v.ttf
+            if curl -fsSL --retry 3 -o v.ttf "https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf/Vazirmatn-$f.ttf" \
+               || curl -fsSL --retry 3 -o v.ttf "https://raw.githubusercontent.com/rastikerdar/vazirmatn/master/fonts/ttf/Vazirmatn-$f.ttf"; then
+              if [ -s v.ttf ]; then cp v.ttf "assets/fonts/app-$n.ttf"; echo "Vazirmatn $f installed"; fi
+            else
+              echo "::warning::Vazirmatn $f download failed, using bundled fallback"
+            fi
+          done
+          rm -f v.ttf
+          ls -la assets/fonts
+
+      - name: Set up NuGet (needed by flutter_tts / C++/WinRT)
+        uses: nuget/setup-nuget@v2
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: |
+          flutter config --enable-windows-desktop
+          flutter --version
+
+      - name: Inspect Windows C++ toolchain
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path $vswhere) {
+            & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
+            & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          }
+          where.exe cl
+          where.exe cmake
+          cmake --version
+
+      - name: Generate Windows platform files
+        run: flutter create --platforms=windows --org com.shavix --project-name shavix .
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Test bilingual results and responsive workshop
+        run: flutter test --no-pub test/ava_test.dart
+
+      - name: Harden Windows runner (crash handler, safe plugin loading, icon, window)
+        shell: pwsh
+        run: ./ci/windows/patch-runner.ps1
+
+      - name: Analyze (informational only)
+        continue-on-error: true
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build Windows (release, verbose diagnostics)
+        id: windows_build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/ci-logs | Out-Null
+          flutter build windows --release --verbose 2>&1 | Tee-Object -FilePath build/ci-logs/windows-release.log
+          $buildExit = $LASTEXITCODE
+          if ($buildExit -ne 0) {
+            Write-Host '---- First actionable compiler / Dart errors (excluding wrapper MSB8066) ----'
+            $errorMatches = Select-String -Path build/ci-logs/windows-release.log -Pattern 'error [A-Z]{1,5}[0-9]+:|fatal error|error:|Unhandled exception|Exception:|Error:' -Context 1,2 |
+              Where-Object { $_.Line -notmatch 'MSB8066|Build process failed|Gradle task' } |
+              Select-Object -First 35
+            foreach ($m in $errorMatches) {
+              Write-Host $m.Context.PreContext
+              Write-Host $m.Line
+              Write-Host $m.Context.PostContext
+            }
+            Write-Host "Full log saved to build/ci-logs/windows-release.log"
+            exit $buildExit
+          }
+
+      - name: Print Windows build failure summary
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = 'build/ci-logs/windows-release.log'
+          if (Test-Path $log) {
+            Write-Host '---- First actionable errors ----'
+            Select-String -Path $log -Pattern 'error [A-Z]{1,5}[0-9]+:|fatal error|error:|Unhandled exception|Exception:|Error:' -Context 1,2 |
+              Where-Object { $_.Line -notmatch 'MSB8066|Build process failed|Gradle task' } |
+              Select-Object -First 35 | ForEach-Object { $_.ToString() }
+          }
+
+      - name: Upload Windows build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shavix-Windows-Build-Logs
+          path: build/ci-logs/windows-release.log
+          if-no-files-found: ignore
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish Ava
+        run: dotnet publish ava/windows/Ava.csproj -c Release -r win-x64 --self-contained true -o build/ava
+
+      - name: Bundle VC++ runtime and create portable ZIP
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build/windows -Recurse -Filter shavix.exe | Where-Object { $_.FullName -match '\\Release\\' } | Select-Object -First 1
+          if (-not $exe) { throw "shavix.exe not found" }
+          $dir = $exe.DirectoryName
+          Copy-Item build/ava "$dir/ava" -Recurse -Force
+          foreach ($dll in 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            $src = Join-Path $env:WINDIR "System32\$dll"
+            if (Test-Path $src) { Copy-Item $src $dir -Force; Write-Host "bundled $dll" }
+          }
+          Copy-Item ci/windows/Shavix-Diagnostics.cmd $dir -Force
+          if (-not (Test-Path "$dir\data\app.so")) { throw "data\app.so missing" }
+          if (-not (Test-Path "$dir\data\flutter_assets")) { throw "data\flutter_assets missing" }
+          Write-Host "---- release folder ----"
+          Get-ChildItem $dir | Format-Table Name, Length
+          $ver = (Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "RELEASE_DIR=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          New-Item -ItemType Directory -Force -Path dist, stage/Shavix | Out-Null
+          Copy-Item "$dir\*" stage/Shavix -Recurse -Force
+          Compress-Archive -Path stage/Shavix -DestinationPath "dist/Shavix-Windows-Portable-$ver.zip" -Force
+          Get-ChildItem dist
+
+      - name: Smoke test (the app must start and stay alive)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:RELEASE_DIR\shavix.exe" -PassThru
+          Start-Sleep -Seconds 25
+          $log = Join-Path $env:LOCALAPPDATA 'Shavix'
+          if (Test-Path $log) { Get-ChildItem $log | ForEach-Object { Write-Host "==== $($_.Name)"; Get-Content $_.FullName } }
+          if ($p.HasExited) { throw "shavix.exe exited early with code $($p.ExitCode)" }
+          Write-Host "shavix.exe is running (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+
+      - name: Build installer (Inno Setup)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source }
+          if (-not $iscc) { throw "Inno Setup not available" }
+          $out = (Resolve-Path dist).Path
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DSrcDir=$env:RELEASE_DIR" "/DOutDir=$out" ci/windows/installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
+          Get-ChildItem dist
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Shavix-Windows
+          path: dist/*
+
+      - name: Publish GitHub Release (only for tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
